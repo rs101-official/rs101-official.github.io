@@ -332,7 +332,12 @@
         ? 'brought in by ' + state.byId[first.parent].label
          : 'started on their own') + (first.children.length ? ' · brought in ' + first.children.length : '');
     var g = document.querySelector('g.node[data-id="' + first.id + '"]');
-    if (g && g.scrollIntoView) g.scrollIntoView({ block: 'nearest', inline: 'center' });
+    if (g) {
+      var box = el.canvas;
+      var gr = g.getBoundingClientRect();
+      var br = box.getBoundingClientRect();
+      box.scrollLeft += (gr.left - br.left) - (box.clientWidth - gr.width) / 2;
+    }
   }
 
   el.q.addEventListener('input', function () {
