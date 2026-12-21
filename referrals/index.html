@@ -1,0 +1,348 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RS101 Referral Tree</title>
+<meta name="description" content="Who brought whom into Reward Sharing 101. Search a number to see its referral chain.">
+<style>
+  :root {
+    --bg:#ffffff; --fg:#16181d; --muted:#5b6270; --line:#e6e8ec; --card:#f6f7f9;
+    --accent:#0b5fff; --warn:#b42318; --node:#ffffff; --edge:#c7ccd6;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#0f1115; --fg:#e9ecf1; --muted:#a2a9b6; --line:#242833; --card:#161a21;
+            --accent:#6ea8ff; --warn:#ff8f85; --node:#1b202a; --edge:#39404e; }
+  }
+  * { box-sizing:border-box; }
+  body {
+    margin:0; padding:0 16px 40px; background:var(--bg); color:var(--fg);
+    font:16px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    -webkit-text-size-adjust:100%;
+  }
+  .wrap { max-width:960px; margin:0 auto; }
+  h1 { font-size:26px; line-height:1.2; margin:22px 0 10px; letter-spacing:-0.01em; }
+  .join { background:var(--card); border-left:3px solid var(--accent); padding:10px 12px; border-radius:6px; margin:0 0 16px; font-size:15px; }
+  .join a { color:var(--accent); word-break:break-all; }
+  .count { font-size:15px; margin:0 0 6px; }
+  .count strong { font-size:17px; }
+  p.intro { margin:0 0 6px; }
+  p.verify { margin:0 0 14px; color:var(--muted); font-size:15px; }
+  .searchbox { position:sticky; top:0; background:var(--bg); padding:10px 0; z-index:3; border-bottom:1px solid var(--line); }
+  input[type=search] {
+    width:100%; font-size:16px; padding:12px 14px; border:1px solid var(--line);
+    border-radius:10px; background:var(--card); color:var(--fg); outline:none;
+  }
+  input[type=search]:focus { border-color:var(--accent); }
+  .hint { font-size:13px; color:var(--muted); margin:8px 0 0; min-height:18px; }
+  .legend { display:flex; flex-wrap:wrap; gap:14px; font-size:13px; color:var(--muted); margin:12px 0 4px; }
+  .legend i { display:inline-block; width:22px; height:12px; border:1px solid var(--line); border-radius:4px; vertical-align:-1px; margin-right:6px; background:var(--node); }
+  .legend i.root { border-color:var(--accent); }
+  .canvas { margin:6px 0 0; overflow-x:auto; overflow-y:hidden; -webkit-overflow-scrolling:touch; padding-bottom:6px; }
+  svg { display:block; }
+  svg text { font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif; }
+  .node rect { fill:var(--node); stroke:var(--line); stroke-width:1.5; }
+  .node.root rect { stroke:var(--accent); }
+  .node text { fill:var(--fg); font-size:14px; font-variant-numeric:tabular-nums; }
+  .node.mono text { font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:13.5px; letter-spacing:0.3px; }
+  .node.match rect { fill:var(--accent); stroke:var(--accent); }
+  .node.match text { fill:#fff; }
+  .node.related rect { stroke:var(--accent); stroke-width:2; }
+  .node.dim { opacity:.22; }
+  path.edge { fill:none; stroke:var(--edge); stroke-width:1.5; }
+  path.edge.hot { stroke:var(--accent); stroke-width:2; }
+  path.edge.dim { opacity:.18; }
+  .scrollnote { display:none; font-size:12px; color:var(--muted); margin:6px 0 0; }
+  .panel { margin:14px 0 0; border:1px solid var(--line); background:var(--card); border-radius:10px; padding:12px 14px; font-size:15px; display:none; }
+  .panel.on { display:block; }
+  .panel .who { font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:16px; }
+  .panel .row { color:var(--muted); font-size:14px; margin-top:4px; }
+  .panel button { float:right; background:none; border:1px solid var(--line); color:var(--muted); border-radius:8px; font-size:13px; padding:3px 9px; }
+  footer { margin-top:26px; padding-top:14px; border-top:1px solid var(--line); font-size:14px; color:var(--muted); }
+  footer a { color:var(--accent); }
+  .empty { display:none; padding:24px 0; color:var(--muted); }
+  @media (max-width:520px) { .scrollnote { display:block; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>RS101 Referral Tree</h1>
+  <p class="join">Reward Sharing 101 — only community that cares for you. Join: <a href="https://shorturl.at/j5aGH">https://shorturl.at/j5aGH</a></p>
+  <p class="count" id="count"><strong>Loading…</strong></p>
+  <p class="intro">Each member here was brought into RS101 by another member. Lines run from the person who brought someone in, on the left, to the people they brought in, on the right.</p>
+  <p class="verify" id="privacy">Numbers are shown by their last four digits.</p>
+
+  <div class="searchbox">
+    <input type="search" id="q" inputmode="numeric" autocomplete="off" placeholder="Search a number (any format)">
+    <p class="hint" id="hint"></p>
+  </div>
+
+  <div class="legend">
+    <span><i class="root"></i>Started on their own</span>
+    <span><i></i>Brought in by a member</span>
+  </div>
+
+  <div class="canvas" id="canvas"></div>
+  <p class="scrollnote">Swipe the tree sideways to see the full width.</p>
+
+  <div class="panel" id="panel">
+    <button type="button" id="close">Close</button>
+    <div class="who" id="p-who"></div>
+    <div class="row" id="p-role"></div>
+  </div>
+
+  <div class="empty" id="empty">The tree has no entries yet.</div>
+
+  <footer>
+    <p>This page shows referral links only. Verify every trade yourself before sending money or goods.</p>
+    <p>Reported numbers: <a href="https://rs101-official.github.io/">RS101 Reference — Reported Numbers</a></p>
+  </footer>
+</div>
+
+<script>
+(function () {
+  var SVGNS = 'http://www.w3.org/2000/svg';
+  var NODE_W = 132, NODE_H = 34, GAP_X = 64, GAP_Y = 16, PAD = 12;
+  var BASE_NODE_W = 132;
+
+  var el = {
+    count: document.getElementById('count'),
+    privacy: document.getElementById('privacy'),
+    canvas: document.getElementById('canvas'),
+    q: document.getElementById('q'),
+    hint: document.getElementById('hint'),
+    panel: document.getElementById('panel'),
+    pWho: document.getElementById('p-who'),
+    pRole: document.getElementById('p-role'),
+    empty: document.getElementById('empty')
+  };
+
+  var state = { nodes: [], byId: {}, roots: [], masked: true, generated: null, counts: null };
+
+  function fmtDate(iso) {
+    if (!iso) return '';
+    var d = new Date(iso);
+    if (isNaN(d)) return '';
+    return d.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'long', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+  }
+
+  function normQuery(raw) {
+    var d = String(raw || '').replace(/\D+/g, '');
+    if (d.length === 12 && d.indexOf('91') === 0) d = d.slice(2);
+    if (d.length === 11 && d.charAt(0) === '0') d = d.slice(1);
+    return d;
+  }
+
+  function load() {
+    fetch('tree.json?v=' + Math.floor(Date.now() / 60000), { cache: 'no-store' })
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (data) {
+        state.nodes = data.nodes || [];
+        state.masked = data.masked !== false;
+        state.generated = data.generated_at;
+        state.counts = data.counts || {};
+        state.roots = data.roots || [];
+        state.byId = {};
+        state.nodes.forEach(function (n) { state.byId[n.id] = n; });
+        render();
+        var m = /[#&]q=([^&]+)/.exec(location.hash || '');
+        if (m) { el.q.value = decodeURIComponent(m[1]); search(el.q.value); }
+      })
+      .catch(function (err) {
+        el.count.innerHTML = '<strong>Tree unavailable</strong>';
+        el.hint.textContent = 'Could not load the tree data (' + err.message + ').';
+      });
+  }
+
+  function layout() {
+    var leaf = 0, pos = {};
+    function place(id, depth) {
+      var n = state.byId[id];
+      if (!n) return 0;
+      n._depth = depth;
+      var kids = (n.children || []).filter(function (c) { return state.byId[c]; });
+      var y;
+      if (!kids.length) {
+        y = leaf * (NODE_H + GAP_Y);
+        leaf += 1;
+      } else {
+        var ys = kids.map(function (c) { return place(c, depth + 1); });
+        y = (Math.min.apply(null, ys) + Math.max.apply(null, ys)) / 2;
+      }
+      pos[id] = y;
+      return y;
+    }
+    var blocks = [];
+    var cursor = 0;
+    state.roots.forEach(function (r) {
+      var start = leaf;
+      place(r, 0);
+      var ys = [];
+      (function collect(id) { ys.push(pos[id]); (state.byId[id].children || []).forEach(function (c) { if (state.byId[c]) collect(c); }); })(r);
+      var top = Math.min.apply(null, ys), bottom = Math.max.apply(null, ys);
+      blocks.push({ root: r, top: top, bottom: bottom });
+      // shift this block so forests stack with a gap
+      var shift = cursor - top;
+      (function move(id) { pos[id] += shift; (state.byId[id].children || []).forEach(function (c) { if (state.byId[c]) move(c); }); })(r);
+      cursor += (bottom - top) + NODE_H + 30;
+    });
+    return pos;
+  }
+
+  function render() {
+    var c = state.counts || {};
+    el.count.innerHTML = '<strong>' + (c.members || state.nodes.length) + ' members linked</strong> by ' +
+      (c.links || 0) + ' referral' + ((c.links === 1) ? '' : 's') + '. Last updated ' + fmtDate(state.generated) + '.';
+    el.privacy.textContent = state.masked
+      ? 'Numbers are shown by their last four digits.'
+      : 'Numbers are shown in full.';
+
+    if (!state.nodes.length) { el.empty.style.display = 'block'; el.count.innerHTML = '<strong>No referrals yet.</strong>'; return; }
+
+    var longest = state.nodes.reduce(function (m, n) { return Math.max(m, String(n.label || '').length); }, 0);
+    NODE_W = Math.max(BASE_NODE_W, Math.round(longest * 8.4 + 28));
+    var pos = layout();
+    var maxDepth = 0;
+    state.nodes.forEach(function (n) { maxDepth = Math.max(maxDepth, n._depth || 0); });
+    var height = 0;
+    Object.keys(pos).forEach(function (id) { height = Math.max(height, pos[id]); });
+    height += NODE_H + PAD * 2;
+    var width = PAD * 2 + NODE_W + maxDepth * (NODE_W + GAP_X);
+
+    var svg = document.createElementNS(SVGNS, 'svg');
+    svg.setAttribute('viewBox', '0 0 ' + width + ' ' + height);
+    svg.setAttribute('width', width);
+    svg.setAttribute('height', height);
+    svg.setAttribute('role', 'img');
+    svg.setAttribute('aria-label', 'Referral tree');
+
+    var gEdges = document.createElementNS(SVGNS, 'g');
+    var gNodes = document.createElementNS(SVGNS, 'g');
+    svg.appendChild(gEdges); svg.appendChild(gNodes);
+
+    var x = function (depth) { return PAD + depth * (NODE_W + GAP_X); };
+
+    state.nodes.forEach(function (n) {
+      (n.children || []).forEach(function (cid) {
+        var ch = state.byId[cid];
+        if (!ch) return;
+        var x1 = x(n._depth) + NODE_W, y1 = pos[n.id] + NODE_H / 2 + PAD;
+        var x2 = x(ch._depth), y2 = pos[cid] + NODE_H / 2 + PAD;
+        var mid = (x1 + x2) / 2;
+        var p = document.createElementNS(SVGNS, 'path');
+        p.setAttribute('class', 'edge');
+        p.setAttribute('d', 'M' + x1 + ',' + y1 + ' C' + mid + ',' + y1 + ' ' + mid + ',' + y2 + ' ' + x2 + ',' + y2);
+        p.dataset.parent = n.id; p.dataset.child = cid;
+        gEdges.appendChild(p);
+      });
+    });
+
+    state.nodes.forEach(function (n) {
+      var g = document.createElementNS(SVGNS, 'g');
+      g.setAttribute('class', 'node' + (n.parent ? '' : ' root') + ' mono');
+      g.setAttribute('transform', 'translate(' + x(n._depth) + ',' + (pos[n.id] + PAD) + ')');
+      g.dataset.id = n.id;
+      g.setAttribute('tabindex', '0');
+      var rect = document.createElementNS(SVGNS, 'rect');
+      rect.setAttribute('width', NODE_W); rect.setAttribute('height', NODE_H);
+      rect.setAttribute('rx', 9);
+      var t = document.createElementNS(SVGNS, 'text');
+      t.setAttribute('x', NODE_W / 2); t.setAttribute('y', NODE_H / 2 + 5);
+      t.setAttribute('text-anchor', 'middle');
+      t.textContent = n.label;
+      g.appendChild(rect); g.appendChild(t);
+      g.addEventListener('click', function () { select(n.id); });
+      g.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(n.id); } });
+      gNodes.appendChild(g);
+    });
+
+    el.canvas.innerHTML = '';
+    el.canvas.appendChild(svg);
+    if (el.q.value) search(el.q.value);
+  }
+
+  function ancestors(id) {
+    var out = [];
+    var n = state.byId[id];
+    while (n && n.parent && state.byId[n.parent]) { out.push(n.parent); n = state.byId[n.parent]; }
+    return out;
+  }
+
+  function descendants(id) {
+    var out = [];
+    (function walk(i) { (state.byId[i].children || []).forEach(function (c) { if (state.byId[c]) { out.push(c); walk(c); } }); })(id);
+    return out;
+  }
+
+  function select(id) {
+    var n = state.byId[id];
+    if (!n) return;
+    var kids = (n.children || []).filter(function (c) { return state.byId[c]; });
+    var all = descendants(id);
+    el.pWho.textContent = n.label;
+    var bits = [];
+    if (kids.length) bits.push('brought in ' + kids.length + ' member' + (kids.length === 1 ? '' : 's') + ' directly' + (all.length > kids.length ? ' (' + all.length + ' in total below them)' : ''));
+    else bits.push('has not brought anyone in yet');
+    if (n.parent && state.byId[n.parent]) bits.push('brought in by ' + state.byId[n.parent].label);
+    else bits.push('started on their own');
+    el.pRole.textContent = bits.join(' · ');
+    el.panel.className = 'panel on';
+    mark([id].concat(ancestors(id)).concat(all), []);
+  }
+
+  function mark(hot, matches) {
+    var hotSet = {}, matchSet = {};
+    hot.forEach(function (i) { hotSet[i] = 1; });
+    matches.forEach(function (i) { matchSet[i] = 1; });
+    var any = hot.length > 0;
+    Array.prototype.forEach.call(document.querySelectorAll('g.node'), function (g) {
+      var id = g.dataset.id;
+      g.classList.toggle('match', !!matchSet[id]);
+      g.classList.toggle('related', !!hotSet[id] && !matchSet[id]);
+      g.classList.toggle('dim', any && !hotSet[id] && !matchSet[id]);
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('path.edge'), function (p) {
+      var on = any && (hotSet[p.dataset.parent] || hotSet[p.dataset.child]) && hotSet[p.dataset.parent] !== undefined && hotSet[p.dataset.child] !== undefined;
+      p.classList.toggle('hot', !!on);
+      p.classList.toggle('dim', any && !on);
+    });
+  }
+
+  function search(raw) {
+    var q = normQuery(raw);
+    el.panel.className = 'panel';
+    if (!q) { mark([], []); el.hint.textContent = ''; return; }
+    var key = state.masked ? q.slice(-4) : q;
+    var matches = state.nodes.filter(function (n) { return String(n.search || '').indexOf(key) !== -1; });
+    if (!matches.length) {
+      el.hint.textContent = 'No member in the tree matches ' + (state.masked ? 'a number ending ' + q.slice(-4) : q) + '.';
+      mark([], []);
+      return;
+    }
+    var hot = {};
+    matches.forEach(function (m) {
+      hot[m.id] = 1;
+      ancestors(m.id).forEach(function (a) { hot[a] = 1; });
+      descendants(m.id).forEach(function (d) { hot[d] = 1; });
+    });
+    mark(Object.keys(hot), matches.map(function (m) { return m.id; }));
+    var first = matches[0];
+    el.hint.textContent = (matches.length === 1 ? '1 member' : matches.length + ' members') + ' matching ' +
+      (state.masked ? '…' + q.slice(-4) : q) + ' · ' + (first.parent && state.byId[first.parent]
+        ? 'brought in by ' + state.byId[first.parent].label
+         : 'started on their own') + (first.children.length ? ' · brought in ' + first.children.length : '');
+    var g = document.querySelector('g.node[data-id="' + first.id + '"]');
+    if (g && g.scrollIntoView) g.scrollIntoView({ block: 'nearest', inline: 'center' });
+  }
+
+  el.q.addEventListener('input', function () {
+    search(el.q.value);
+    var v = el.q.value.trim();
+    history.replaceState(null, '', v ? '#q=' + encodeURIComponent(v) : location.pathname + location.search);
+  });
+  document.getElementById('close').addEventListener('click', function () { el.panel.className = 'panel'; mark([], []); });
+  load();
+})();
+</script>
+</body>
+</html>
