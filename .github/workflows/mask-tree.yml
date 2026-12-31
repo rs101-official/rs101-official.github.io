@@ -15,126 +15,36 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Mask public tree, store full encrypted, patch page
+      - name: Mask public tree and store full tree encrypted
         run: |
           python3 - <<'PY'
-          import json, base64, hashlib, subprocess, os, sys, re
+          import json, base64, hashlib, subprocess, os, sys
 
           PW = '7202815498'
           p = 'referrals/tree.json'
-          d = json.load(open(p))
-
-          def digits(x):
-              return ''.join(ch for ch in str(x or '') if ch.isdigit())
-
-          hp = 'referrals/index.html'
-          h = open(hp, encoding='utf-8').read()
-          if 'ADMIN_FULL_PATCH' not in h:
-              h = h.replace(
-                "return { id: n.id, label: n.label, parent: n.parent, search: n.search,",
-                "return { id: n.id, label: n.label, parent: n.parent, search: n.search, _typed: n._typed,")
-              h = h.replace(
-                "      t.textContent = n.label;\n      g.appendChild(rect)",
-                "      t.textContent = n._typed || n.label;\n      g.appendChild(rect)")
-              h = h.replace(
-                "    var first = matches[0];\n    var hot = {};",
-                "    var first = matches[0];\n    state.nodes.forEach(function (n) { delete n._typed; });\n    if (state.masked && q.length >= 10) { matches.forEach(function (m) { m._typed = '+91 ' + q.slice(0, 5) + ' ' + q.slice(5); }); }\n    var hot = {};")
-              old_admin = '''  function tryAdmin() {
-    if (el.adminPass.value === ADMIN_PASSWORD) {
-      state.admin = true;
-      el.adminBox.classList.remove('on');
-      el.adminErr.textContent = '';
-      el.adminPass.value = '';
-      paintHeader();
-      state.view = null;
-      render();
-      if (el.q.value) search(el.q.value); else { mark([], []); el.hint.textContent = 'Showing the full tree.'; }
-    } else {
-      el.adminErr.textContent = 'Wrong password.';
-    }
-  }'''
-              new_admin = '''  /*ADMIN_FULL_PATCH*/
-  function hexToBytes(hx) {
-    var out = new Uint8Array(hx.length / 2);
-    for (var i = 0; i < out.length; i++) out[i] = parseInt(hx.substr(i * 2, 2), 16);
-    return out;
-  }
-  function b64ToBytes(b) {
-    var bin = atob(b);
-    var out = new Uint8Array(bin.length);
-    for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-    return out;
-  }
-  function unlockFull(password) {
-    return fetch('tree-full.json?v=' + Math.floor(Date.now() / 60000), { cache: 'no-store' })
-      .then(function (r) { if (!r.ok) throw new Error('no full data'); return r.json(); })
-      .then(function (enc) {
-        var salt = hexToBytes(enc.salt);
-        var base = crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']);
-        return crypto.subtle.deriveBits({ name: 'PBKDF2', salt: salt, iterations: enc.iter, hash: 'SHA-256' }, base, 384)
-          .then(function (bits) {
-            var b = new Uint8Array(bits);
-            return crypto.subtle.importKey('raw', b.slice(0, 32), { name: 'AES-CBC' }, false, ['decrypt'])
-              .then(function (key) {
-                return crypto.subtle.decrypt({ name: 'AES-CBC', iv: b.slice(32, 48) }, key, b64ToBytes(enc.data));
-              });
-          })
-          .then(function (plain) { return JSON.parse(new TextDecoder().decode(plain)); });
-      });
-  }
-  function applyFull(data) {
-    state.nodes = data.nodes || state.nodes;
-    state.masked = false;
-    state.generated = data.generated_at || state.generated;
-    state.counts = data.counts || state.counts;
-    state.roots = data.roots || state.roots;
-    state.byId = {};
-    state.nodes.forEach(function (n) { state.byId[n.id] = n; });
-  }
-  function tryAdmin() {
-    if (el.adminPass.value === ADMIN_PASSWORD) {
-      el.adminErr.textContent = 'Unlocking...';
-      el.adminGo.disabled = true;
-      unlockFull(el.adminPass.value).then(function (full) {
-        applyFull(full);
-        state.admin = true;
-        el.adminBox.classList.remove('on');
-        el.adminErr.textContent = '';
-        el.adminPass.value = '';
-        el.adminGo.disabled = false;
-        paintHeader();
-        state.view = null;
-        render();
-        if (el.q.value) search(el.q.value); else { mark([], []); el.hint.textContent = 'Showing the full tree.'; }
-      }).catch(function (err) {
-        el.adminGo.disabled = false;
-        el.adminErr.textContent = 'Could not unlock full data (' + err.message + ').';
-      });
-    } else {
-      el.adminErr.textContent = 'Wrong password.';
-    }
-  }'''
-              if old_admin in h:
-                  h = h.replace(old_admin, new_admin, 1)
-              else:
-                  h = h.replace('  load();\n})();', new_admin + '\n  load();\n})();', 1)
-              open(hp, 'w', encoding='utf-8').write(h)
+          d = json.load(open(p, encoding='utf-8'))
 
           if d.get('masked') is True:
               print('already masked, nothing to do')
               sys.exit(0)
+
+          def digits(x):
+              return ''.join(ch for ch in str(x or '') if ch.isdigit())
 
           salt = os.urandom(16)
           iters = 200000
           km = hashlib.pbkdf2_hmac('sha256', PW.encode(), salt, iters, 48)
           key_hex = km[:32].hex()
           iv_hex = km[32:].hex()
-          open('/tmp/full.json', 'w', encoding='utf-8').write(json.dumps(d))
+          with open('/tmp/full.json', 'w', encoding='utf-8') as f:
+              json.dump(d, f)
           subprocess.run(['openssl', 'enc', '-aes-256-cbc', '-K', key_hex, '-iv', iv_hex,
                           '-in', '/tmp/full.json', '-out', '/tmp/full.bin'], check=True)
-          enc = {'v': 1, 'kdf': 'pbkdf2-sha256', 'iter': iters, 'salt': salt.hex(),
-                 'data': base64.b64encode(open('/tmp/full.bin', 'rb').read()).decode()}
-          open('referrals/tree-full.json', 'w', encoding='utf-8').write(json.dumps(enc))
+          with open('/tmp/full.bin', 'rb') as f:
+              blob = base64.b64encode(f.read()).decode()
+          enc = {'v': 1, 'kdf': 'pbkdf2-sha256', 'iter': iters, 'salt': salt.hex(), 'data': blob}
+          with open('referrals/tree-full.json', 'w', encoding='utf-8') as f:
+              json.dump(enc, f)
 
           out = {'schema': d.get('schema', 1), 'generated_at': d.get('generated_at'), 'masked': True,
                  'roots': d.get('roots', []), 'nodes': []}
@@ -143,11 +53,12 @@ jobs:
               out['nodes'].append({'id': n['id'], 'label': l4, 'search': l4,
                                    'depth': n.get('depth', 0), 'parent': n.get('parent'),
                                    'children': n.get('children', [])})
-          json.dump(out, open(p, 'w', encoding='utf-8'), indent=1)
+          with open(p, 'w', encoding='utf-8') as f:
+              json.dump(out, f, indent=1)
           print('masked', len(out['nodes']), 'nodes')
           PY
           git config user.name "rs101-official"
           git config user.email "rs101-official@users.noreply.github.com"
-          git add referrals/tree.json referrals/tree-full.json referrals/index.html
-          git diff --cached --quiet || git commit -m "Mask public tree to last 4 digits; store full tree encrypted; admin unlock"
+          git add referrals/tree.json referrals/tree-full.json
+          git diff --cached --quiet || git commit -m "Mask public tree to last 4 digits; store full tree encrypted"
           git push
