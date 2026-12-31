@@ -15,9 +15,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Mask public tree and store full tree encrypted
+      - name: Write mask script
         run: |
-          python3 - <<'PY'
+          cat > /tmp/mask.py <<'PY'
           import json, base64, hashlib, subprocess, os, sys
 
           PW = '7202815498'
@@ -57,8 +57,26 @@ jobs:
               json.dump(out, f, indent=1)
           print('masked', len(out['nodes']), 'nodes')
           PY
+      - name: Mask public tree and store full tree encrypted
+        run: |
           git config user.name "rs101-official"
           git config user.email "rs101-official@users.noreply.github.com"
-          git add referrals/tree.json referrals/tree-full.json
-          git diff --cached --quiet || git commit -m "Mask public tree to last 4 digits; store full tree encrypted"
-          git push
+          for attempt in 1 2 3 4 5; do
+            git fetch --depth=1 origin main
+            git reset --hard FETCH_HEAD
+            python3 /tmp/mask.py
+            git add referrals/tree.json referrals/tree-full.json
+            if git diff --cached --quiet; then
+              echo "already masked, nothing to push"
+              exit 0
+            fi
+            git commit -m "Mask public tree to last 4 digits; store full tree encrypted"
+            if git push origin HEAD:main; then
+              echo "pushed masked tree on attempt $attempt"
+              exit 0
+            fi
+            echo "push rejected on attempt $attempt (the updater probably pushed at the same moment); retrying"
+            sleep 3
+          done
+          echo "could not push the masked tree after 5 attempts"
+          exit 1
