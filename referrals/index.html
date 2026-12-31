@@ -35,7 +35,8 @@
   }
   input[type=search]:focus { border-color:var(--accent); }
   .hint { font-size:13px; color:var(--muted); margin:8px 0 0; min-height:18px; }
-  .legend { display:flex; flex-wrap:wrap; gap:14px; font-size:13px; color:var(--muted); margin:12px 0 4px; }
+  .legend { display:none; flex-wrap:wrap; gap:14px; font-size:13px; color:var(--muted); margin:12px 0 4px; }
+  .legend.on { display:flex; }
   .legend i { display:inline-block; width:22px; height:12px; border:1px solid var(--line); border-radius:4px; vertical-align:-1px; margin-right:6px; background:var(--node); }
   .legend i.root { border-color:var(--accent); }
   .canvas { margin:6px 0 0; overflow-x:auto; overflow-y:hidden; -webkit-overflow-scrolling:touch; padding-bottom:6px; }
@@ -60,7 +61,15 @@
   .panel button { float:right; background:none; border:1px solid var(--line); color:var(--muted); border-radius:8px; font-size:13px; padding:3px 9px; }
   footer { margin-top:26px; padding-top:14px; border-top:1px solid var(--line); font-size:14px; color:var(--muted); }
   footer a { color:var(--accent); }
-  .empty { display:none; padding:24px 0; color:var(--muted); }
+  .empty { display:none; padding:18px 0; color:var(--muted); }
+  .empty.on { display:block; }
+  .adminbox { display:none; margin-top:12px; padding:12px 14px; border:1px solid var(--line); border-radius:10px; background:var(--card); font-size:14px; }
+  .adminbox.on { display:block; }
+  .adminbox input { width:100%; max-width:260px; padding:8px 10px; font-size:15px; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--fg); }
+  .adminbox button { padding:8px 14px; font-size:14px; border-radius:8px; border:1px solid var(--accent); background:var(--accent); color:#fff; margin-left:6px; }
+  .adminbox .err { color:var(--warn); font-size:13px; margin-top:6px; }
+  .badge { display:none; font-size:12px; color:var(--accent); border:1px solid var(--accent); border-radius:99px; padding:1px 8px; margin-left:8px; vertical-align:2px; }
+  .badge.on { display:inline-block; }
   @media (max-width:520px) { .scrollnote { display:block; } }
 </style>
 </head>
@@ -74,10 +83,10 @@
 
   <div class="searchbox">
     <input type="search" id="q" inputmode="numeric" autocomplete="off" placeholder="Search a number (any format)">
-    <p class="hint" id="hint"></p>
+    <p class="hint" id="hint">Search a number to see its referral tree.</p>
   </div>
 
-  <div class="legend">
+  <div class="legend" id="legend">
     <span><i class="root"></i>Started on their own</span>
     <span><i></i>Brought in by a member</span>
   </div>
@@ -96,6 +105,12 @@
   <footer>
     <p>This page shows referral links only. Verify every trade yourself before sending money or goods.</p>
     <p>Reported numbers: <a href="https://rs101-official.github.io/">RS101 Reference — Reported Numbers</a></p>
+    <p style="margin-top:10px"><a href="#" id="adminLink">Admin login</a> <span class="badge" id="adminBadge">Admin</span> <a href="#" id="logoutLink" style="display:none; margin-left:10px">Log out</a></p>
+    <div class="adminbox" id="adminBox">
+      <input type="password" id="adminPass" placeholder="Admin password" autocomplete="off">
+      <button type="button" id="adminGo">Log in</button>
+      <div class="err" id="adminErr"></div>
+    </div>
   </footer>
 </div>
 
@@ -104,6 +119,7 @@
   var SVGNS = 'http://www.w3.org/2000/svg';
   var NODE_W = 132, NODE_H = 34, GAP_X = 64, GAP_Y = 16, PAD = 12;
   var BASE_NODE_W = 132;
+  var ADMIN_PASSWORD = '7202815498';
 
   var el = {
     count: document.getElementById('count'),
@@ -114,10 +130,18 @@
     panel: document.getElementById('panel'),
     pWho: document.getElementById('p-who'),
     pRole: document.getElementById('p-role'),
-    empty: document.getElementById('empty')
+    empty: document.getElementById('empty'),
+    legend: document.getElementById('legend'),
+    adminLink: document.getElementById('adminLink'),
+    logoutLink: document.getElementById('logoutLink'),
+    adminBox: document.getElementById('adminBox'),
+    adminPass: document.getElementById('adminPass'),
+    adminGo: document.getElementById('adminGo'),
+    adminErr: document.getElementById('adminErr'),
+    adminBadge: document.getElementById('adminBadge')
   };
 
-  var state = { nodes: [], byId: {}, roots: [], masked: true, generated: null, counts: null };
+  var state = { nodes: [], byId: {}, roots: [], masked: true, generated: null, counts: null, admin: false, view: null };
 
   function fmtDate(iso) {
     if (!iso) return '';
@@ -144,8 +168,10 @@
         state.roots = data.roots || [];
         state.byId = {};
         state.nodes.forEach(function (n) { state.byId[n.id] = n; });
-        render();
-        var m = /[#&]q=([^&]+)/.exec(location.hash || '');
+        paintHeader();
+        if (state.admin) { state.view = null; render(); }
+        else { showPublicStart(); }
+        var m = /[#&?]q=([^&]+)/.exec(location.hash || '');
         if (m) { el.q.value = decodeURIComponent(m[1]); search(el.q.value); }
       })
       .catch(function (err) {
@@ -154,13 +180,56 @@
       });
   }
 
-  function layout() {
+  function paintHeader() {
+    var c = state.counts || {};
+    var last = state.generated ? 'Last updated ' + fmtDate(state.generated) + '.' : '';
+    if (state.admin) {
+      el.count.innerHTML = '<strong>' + (c.members || state.nodes.length) + ' members linked</strong> by ' +
+        (c.links || 0) + ' referral' + (c.links === 1 ? '' : 's') + '.' + (last ? ' ' + last : '');
+    } else {
+      el.count.innerHTML = last;
+    }
+    el.privacy.textContent = state.masked
+      ? 'Numbers are shown by their last four digits.'
+      : 'Numbers are shown in full.';
+    el.adminBadge.classList.toggle('on', state.admin);
+    el.logoutLink.style.display = state.admin ? 'inline' : 'none';
+    el.adminLink.style.display = state.admin ? 'none' : 'inline';
+  }
+
+  function showPublicStart() {
+    el.canvas.innerHTML = '';
+    el.panel.className = 'panel';
+    el.legend.classList.remove('on');
+    el.empty.classList.remove('on');
+    if (!state.nodes.length) {
+      el.empty.classList.add('on');
+      el.count.innerHTML = '<strong>No referrals yet.</strong>';
+      return;
+    }
+    el.hint.textContent = 'Search a number to see its referral tree.';
+  }
+
+  function subsetFor(ids) {
+    var set = {};
+    ids.forEach(function (i) { set[i] = 1; });
+    var nodes = state.nodes.filter(function (n) { return set[n.id]; })
+      .map(function (n) {
+        return { id: n.id, label: n.label, parent: n.parent, search: n.search,
+                 children: (n.children || []).filter(function (c) { return set[c]; }) };
+      });
+    var roots = nodes.filter(function (n) { return !n.parent || !set[n.parent]; }).map(function (n) { return n.id; });
+    var byId = {}; nodes.forEach(function (n) { byId[n.id] = n; });
+    return { nodes: nodes, roots: roots, byId: byId };
+  }
+
+  function layout(view) {
     var leaf = 0, pos = {};
     function place(id, depth) {
-      var n = state.byId[id];
+      var n = view.byId[id];
       if (!n) return 0;
       n._depth = depth;
-      var kids = (n.children || []).filter(function (c) { return state.byId[c]; });
+      var kids = (n.children || []).filter(function (c) { return view.byId[c]; });
       var y;
       if (!kids.length) {
         y = leaf * (NODE_H + GAP_Y);
@@ -172,38 +241,27 @@
       pos[id] = y;
       return y;
     }
-    var blocks = [];
     var cursor = 0;
-    state.roots.forEach(function (r) {
-      var start = leaf;
+    view.roots.forEach(function (r) {
       place(r, 0);
       var ys = [];
-      (function collect(id) { ys.push(pos[id]); (state.byId[id].children || []).forEach(function (c) { if (state.byId[c]) collect(c); }); })(r);
+      (function collect(id) { ys.push(pos[id]); (view.byId[id].children || []).forEach(function (c) { if (view.byId[c]) collect(c); }); })(r);
       var top = Math.min.apply(null, ys), bottom = Math.max.apply(null, ys);
-      blocks.push({ root: r, top: top, bottom: bottom });
-      // shift this block so forests stack with a gap
       var shift = cursor - top;
-      (function move(id) { pos[id] += shift; (state.byId[id].children || []).forEach(function (c) { if (state.byId[c]) move(c); }); })(r);
+      (function move(id) { pos[id] += shift; (view.byId[id].children || []).forEach(function (c) { if (view.byId[c]) move(c); }); })(r);
       cursor += (bottom - top) + NODE_H + 30;
     });
     return pos;
   }
 
   function render() {
-    var c = state.counts || {};
-    el.count.innerHTML = '<strong>' + (c.members || state.nodes.length) + ' members linked</strong> by ' +
-      (c.links || 0) + ' referral' + ((c.links === 1) ? '' : 's') + '. Last updated ' + fmtDate(state.generated) + '.';
-    el.privacy.textContent = state.masked
-      ? 'Numbers are shown by their last four digits.'
-      : 'Numbers are shown in full.';
-
-    if (!state.nodes.length) { el.empty.style.display = 'block'; el.count.innerHTML = '<strong>No referrals yet.</strong>'; return; }
-
-    var longest = state.nodes.reduce(function (m, n) { return Math.max(m, String(n.label || '').length); }, 0);
+    var view = state.view || { nodes: state.nodes, roots: state.roots, byId: state.byId };
+    if (!view.nodes.length) { el.canvas.innerHTML = ''; el.legend.classList.remove('on'); return; }
+    var longest = view.nodes.reduce(function (m, n) { return Math.max(m, String(n.label || '').length); }, 0);
     NODE_W = Math.max(BASE_NODE_W, Math.round(longest * 8.4 + 28));
-    var pos = layout();
+    var pos = layout(view);
     var maxDepth = 0;
-    state.nodes.forEach(function (n) { maxDepth = Math.max(maxDepth, n._depth || 0); });
+    view.nodes.forEach(function (n) { maxDepth = Math.max(maxDepth, n._depth || 0); });
     var height = 0;
     Object.keys(pos).forEach(function (id) { height = Math.max(height, pos[id]); });
     height += NODE_H + PAD * 2;
@@ -222,9 +280,9 @@
 
     var x = function (depth) { return PAD + depth * (NODE_W + GAP_X); };
 
-    state.nodes.forEach(function (n) {
+    view.nodes.forEach(function (n) {
       (n.children || []).forEach(function (cid) {
-        var ch = state.byId[cid];
+        var ch = view.byId[cid];
         if (!ch) return;
         var x1 = x(n._depth) + NODE_W, y1 = pos[n.id] + NODE_H / 2 + PAD;
         var x2 = x(ch._depth), y2 = pos[cid] + NODE_H / 2 + PAD;
@@ -237,9 +295,9 @@
       });
     });
 
-    state.nodes.forEach(function (n) {
+    view.nodes.forEach(function (n) {
       var g = document.createElementNS(SVGNS, 'g');
-      g.setAttribute('class', 'node' + (n.parent ? '' : ' root') + ' mono');
+      g.setAttribute('class', 'node' + (n.parent && view.byId[n.parent] ? '' : ' root') + ' mono');
       g.setAttribute('transform', 'translate(' + x(n._depth) + ',' + (pos[n.id] + PAD) + ')');
       g.dataset.id = n.id;
       g.setAttribute('tabindex', '0');
@@ -258,7 +316,7 @@
 
     el.canvas.innerHTML = '';
     el.canvas.appendChild(svg);
-    if (el.q.value) search(el.q.value);
+    el.legend.classList.add('on');
   }
 
   function ancestors(id) {
@@ -302,7 +360,7 @@
       g.classList.toggle('dim', any && !hotSet[id] && !matchSet[id]);
     });
     Array.prototype.forEach.call(document.querySelectorAll('path.edge'), function (p) {
-      var on = any && (hotSet[p.dataset.parent] || hotSet[p.dataset.child]) && hotSet[p.dataset.parent] !== undefined && hotSet[p.dataset.child] !== undefined;
+      var on = any && hotSet[p.dataset.parent] !== undefined && hotSet[p.dataset.child] !== undefined;
       p.classList.toggle('hot', !!on);
       p.classList.toggle('dim', any && !on);
     });
@@ -311,26 +369,38 @@
   function search(raw) {
     var q = normQuery(raw);
     el.panel.className = 'panel';
-    if (!q) { mark([], []); el.hint.textContent = ''; return; }
+    if (!q) {
+      if (state.admin) { state.view = null; render(); mark([], []); el.hint.textContent = 'Showing the full tree.'; }
+      else showPublicStart();
+      return;
+    }
+    if (!state.nodes.length) return;
     var key = state.masked ? q.slice(-4) : q;
     var matches = state.nodes.filter(function (n) { return String(n.search || '').indexOf(key) !== -1; });
     if (!matches.length) {
       el.hint.textContent = 'No member in the tree matches ' + (state.masked ? 'a number ending ' + q.slice(-4) : q) + '.';
-      mark([], []);
+      if (state.admin) { state.view = null; render(); mark([], []); }
+      else { el.canvas.innerHTML = ''; el.legend.classList.remove('on'); }
       return;
     }
+    var first = matches[0];
     var hot = {};
     matches.forEach(function (m) {
       hot[m.id] = 1;
       ancestors(m.id).forEach(function (a) { hot[a] = 1; });
       descendants(m.id).forEach(function (d) { hot[d] = 1; });
     });
+    if (!state.admin) {
+      state.view = subsetFor(Object.keys(hot));
+    } else {
+      state.view = null;
+    }
+    render();
     mark(Object.keys(hot), matches.map(function (m) { return m.id; }));
-    var first = matches[0];
     el.hint.textContent = (matches.length === 1 ? '1 member' : matches.length + ' members') + ' matching ' +
       (state.masked ? '…' + q.slice(-4) : q) + ' · ' + (first.parent && state.byId[first.parent]
         ? 'brought in by ' + state.byId[first.parent].label
-         : 'started on their own') + (first.children.length ? ' · brought in ' + first.children.length : '');
+        : 'started on their own') + (first.children.length ? ' · brought in ' + first.children.length : '');
     var g = document.querySelector('g.node[data-id="' + first.id + '"]');
     if (g) {
       var box = el.canvas;
@@ -345,7 +415,40 @@
     var v = el.q.value.trim();
     history.replaceState(null, '', v ? '#q=' + encodeURIComponent(v) : location.pathname + location.search);
   });
-  document.getElementById('close').addEventListener('click', function () { el.panel.className = 'panel'; mark([], []); });
+  document.getElementById('close').addEventListener('click', function () {
+    el.panel.className = 'panel'; mark([], []);
+  });
+
+  el.adminLink.addEventListener('click', function (e) {
+    e.preventDefault();
+    el.adminBox.classList.toggle('on');
+    if (el.adminBox.classList.contains('on')) el.adminPass.focus();
+  });
+  el.adminGo.addEventListener('click', tryAdmin);
+  el.adminPass.addEventListener('keydown', function (e) { if (e.key === 'Enter') tryAdmin(); });
+  function tryAdmin() {
+    if (el.adminPass.value === ADMIN_PASSWORD) {
+      state.admin = true;
+      el.adminBox.classList.remove('on');
+      el.adminErr.textContent = '';
+      el.adminPass.value = '';
+      paintHeader();
+      state.view = null;
+      render();
+      if (el.q.value) search(el.q.value); else { mark([], []); el.hint.textContent = 'Showing the full tree.'; }
+    } else {
+      el.adminErr.textContent = 'Wrong password.';
+    }
+  }
+  el.logoutLink.addEventListener('click', function (e) {
+    e.preventDefault();
+    state.admin = false;
+    state.view = null;
+    paintHeader();
+    el.q.value = '';
+    search('');
+  });
+
   load();
 })();
 </script>
