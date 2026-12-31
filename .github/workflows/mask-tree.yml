@@ -15,68 +15,63 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Write mask script
+        with:
+          fetch-depth: 0
+      - name: Mask public tree, store full encrypted, restore admin page
         run: |
-          cat > /tmp/mask.py <<'PY'
-          import json, base64, hashlib, subprocess, os, sys
+          python3 - <<'PY'
+          import json, base64, hashlib, subprocess, os
 
           PW = '7202815498'
           p = 'referrals/tree.json'
           d = json.load(open(p, encoding='utf-8'))
 
           if d.get('masked') is True:
-              print('already masked, nothing to do')
-              sys.exit(0)
+              print('already masked')
+          else:
+              def digits(x):
+                  return ''.join(ch for ch in str(x or '') if ch.isdigit())
 
-          def digits(x):
-              return ''.join(ch for ch in str(x or '') if ch.isdigit())
+              salt = os.urandom(16)
+              iters = 200000
+              km = hashlib.pbkdf2_hmac('sha256', PW.encode(), salt, iters, 48)
+              key_hex = km[:32].hex()
+              iv_hex = km[32:].hex()
+              with open('/tmp/full.json', 'w', encoding='utf-8') as f:
+                  json.dump(d, f)
+              subprocess.run(['openssl', 'enc', '-aes-256-cbc', '-K', key_hex, '-iv', iv_hex,
+                              '-in', '/tmp/full.json', '-out', '/tmp/full.bin'], check=True)
+              with open('/tmp/full.bin', 'rb') as f:
+                  blob = base64.b64encode(f.read()).decode()
+              enc = {'v': 1, 'kdf': 'pbkdf2-sha256', 'iter': iters, 'salt': salt.hex(), 'data': blob}
+              with open('referrals/tree-full.json', 'w', encoding='utf-8') as f:
+                  json.dump(enc, f)
 
-          salt = os.urandom(16)
-          iters = 200000
-          km = hashlib.pbkdf2_hmac('sha256', PW.encode(), salt, iters, 48)
-          key_hex = km[:32].hex()
-          iv_hex = km[32:].hex()
-          with open('/tmp/full.json', 'w', encoding='utf-8') as f:
-              json.dump(d, f)
-          subprocess.run(['openssl', 'enc', '-aes-256-cbc', '-K', key_hex, '-iv', iv_hex,
-                          '-in', '/tmp/full.json', '-out', '/tmp/full.bin'], check=True)
-          with open('/tmp/full.bin', 'rb') as f:
-              blob = base64.b64encode(f.read()).decode()
-          enc = {'v': 1, 'kdf': 'pbkdf2-sha256', 'iter': iters, 'salt': salt.hex(), 'data': blob}
-          with open('referrals/tree-full.json', 'w', encoding='utf-8') as f:
-              json.dump(enc, f)
-
-          out = {'schema': d.get('schema', 1), 'generated_at': d.get('generated_at'), 'masked': True,
-                 'roots': d.get('roots', []), 'nodes': []}
-          for n in d.get('nodes', []):
-              l4 = digits(n.get('search') or n.get('label'))[-4:]
-              out['nodes'].append({'id': n['id'], 'label': l4, 'search': l4,
-                                   'depth': n.get('depth', 0), 'parent': n.get('parent'),
-                                   'children': n.get('children', [])})
-          with open(p, 'w', encoding='utf-8') as f:
-              json.dump(out, f, indent=1)
-          print('masked', len(out['nodes']), 'nodes')
+              out = {'schema': d.get('schema', 1), 'generated_at': d.get('generated_at'), 'masked': True,
+                     'roots': d.get('roots', []), 'nodes': []}
+              for n in d.get('nodes', []):
+                  l4 = digits(n.get('search') or n.get('label'))[-4:]
+                  out['nodes'].append({'id': n['id'], 'label': l4, 'search': l4,
+                                       'depth': n.get('depth', 0), 'parent': n.get('parent'),
+                                       'children': n.get('children', [])})
+              with open(p, 'w', encoding='utf-8') as f:
+                  json.dump(out, f, indent=1)
+              print('masked', len(out['nodes']), 'nodes')
           PY
-      - name: Mask public tree and store full tree encrypted
-        run: |
+          if ! grep -q ADMIN_PASSWORD referrals/index.html; then
+            git show 983ffd6d48ff6a2a548340625395caf9b4c26fb4:referrals/index.html > referrals/index.html
+          fi
           git config user.name "rs101-official"
           git config user.email "rs101-official@users.noreply.github.com"
-          for attempt in 1 2 3 4 5; do
-            git fetch --depth=1 origin main
-            git reset --hard FETCH_HEAD
-            python3 /tmp/mask.py
-            git add referrals/tree.json referrals/tree-full.json
-            if git diff --cached --quiet; then
-              echo "already masked, nothing to push"
-              exit 0
-            fi
-            git commit -m "Mask public tree to last 4 digits; store full tree encrypted"
-            if git push origin HEAD:main; then
-              echo "pushed masked tree on attempt $attempt"
-              exit 0
-            fi
-            echo "push rejected on attempt $attempt (the updater probably pushed at the same moment); retrying"
-            sleep 3
+          git add referrals/tree.json referrals/tree-full.json referrals/index.html
+          if git diff --cached --quiet; then
+            echo "nothing to commit"
+            exit 0
+          fi
+          git commit -m "Mask public tree to last 4 digits; store full tree encrypted; restore admin page"
+          for i in 1 2 3 4 5; do
+            if git push; then exit 0; fi
+            sleep 5
+            git pull --rebase --autostash || true
           done
-          echo "could not push the masked tree after 5 attempts"
           exit 1
